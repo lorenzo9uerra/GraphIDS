@@ -29,8 +29,7 @@ class DayIdSplit:
 def get_shift_aware_segments(dataset_name: str) -> list[TimeSegment]:
     """Return curated distribution-shift segments for known datasets."""
     if dataset_name == "NF-CSE-CIC-IDS2018-v3":
-        # 2018-02-27 is a very low-support partial day, so it is excluded from
-        # both coherent regimes. The post-shift regime starts at 2018-02-28.
+        # Exclude the low-support partial day on 27 February; target starts on 28 February.
         low_support_day_start = 1_519_689_600_000
         shift_start = 1_519_776_000_000
         return [
@@ -48,10 +47,10 @@ def get_shift_aware_day_split(
     if dataset_name == "NF-CSE-CIC-IDS2018-v3" and segment.strip() == "pre_shift":
         return DayIdSplit(
             name="day_split_v4",
-            train_day_ids=(17576, 17577, 17578),
-            val_day_ids=(17582,),
-            test_day_ids=(17584, 17585),
-            split_day_id=17583,
+            train_day_ids=(17576, 17577, 17578),  # 14-16 February 2018 (UTC).
+            val_day_ids=(17582,),  # 20 February.
+            test_day_ids=(17584, 17585),  # 22-23 February.
+            split_day_id=17583,  # Split 21 February equally by flow count.
             split_day_val_fraction=0.5,
         )
     return None

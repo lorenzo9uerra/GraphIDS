@@ -238,19 +238,44 @@ class GraphIDS(nn.Module):
             ae_feedforward_dim,
         )
 
-    def save_checkpoint(self, path, optimizer=None, epoch=0, threshold=None):
+    def save_checkpoint(
+        self,
+        path,
+        optimizer=None,
+        epoch=0,
+        threshold=None,
+        metadata=None,
+    ):
         checkpoint = {
             "model_state_dict": self.state_dict(),
             "epoch": epoch,
             "threshold": threshold,
         }
-        if optimizer:
+        if optimizer is not None:
             checkpoint["optimizer_state_dict"] = optimizer.state_dict()
+        if metadata is not None:
+            checkpoint["metadata"] = dict(metadata)
         torch.save(checkpoint, path)
 
-    def load_checkpoint(self, path, optimizer=None):
-        checkpoint = torch.load(path, weights_only=True)
+    def load_checkpoint(self, path, optimizer=None, expected_metadata=None):
+        checkpoint = torch.load(path, map_location="cpu", weights_only=True)
+        if expected_metadata is not None:
+            metadata = checkpoint.get("metadata")
+            if not isinstance(metadata, dict):
+                raise ValueError(
+                    f"Checkpoint {path} does not contain training metadata. "
+                    "Retrain it for the current shift protocol."
+                )
+            mismatches = {
+                key: {"expected": expected, "found": metadata.get(key)}
+                for key, expected in expected_metadata.items()
+                if metadata.get(key) != expected
+            }
+            if mismatches:
+                raise ValueError(
+                    f"Checkpoint {path} does not match this run: {mismatches}"
+                )
         self.load_state_dict(checkpoint["model_state_dict"])
-        if optimizer and "optimizer_state_dict" in checkpoint:
+        if optimizer is not None and "optimizer_state_dict" in checkpoint:
             optimizer.load_state_dict(checkpoint["optimizer_state_dict"])
         return checkpoint["epoch"], checkpoint["threshold"]

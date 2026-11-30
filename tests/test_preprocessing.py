@@ -125,13 +125,15 @@ def _write_cse_shift_v3_netflow_csv(csv_path: Path) -> None:
         (17583, [0, 0, 1, 1]),
         (17584, [1, 1]),
         (17585, [1, 1]),
-        (17589, [1]),
-        (17590, [1]),
+        (17589, [1, 1, 1, 1, 1]),
+        (17590, [1, 1, 1, 1, 1, 1, 1, 1, 1, 1]),
     ]
     rows: list[dict[str, str | int | float]] = []
     for day_id, labels in day_labels:
         for idx, label in enumerate(labels):
             start_ms = day_id * MS_PER_DAY + idx * 1_000
+            # Put one post-shift value beyond the reference scaler's clipping limit
+            in_bytes = day_id + idx + (30 if (day_id, idx) == (17590, 0) else 0)
             rows.append(
                 {
                     "IPV4_SRC_ADDR": f"10.4.{day_id % 100}.{idx}",
@@ -140,7 +142,7 @@ def _write_cse_shift_v3_netflow_csv(csv_path: Path) -> None:
                     "Label": label,
                     "FLOW_START_MILLISECONDS": start_ms,
                     "FLOW_END_MILLISECONDS": start_ms + 500,
-                    "IN_BYTES": float(day_id + idx),
+                    "IN_BYTES": float(in_bytes),
                     "IN_PKTS": 1.0 + idx,
                 }
             )
@@ -157,7 +159,7 @@ def test_preprocessing_pipeline_outputs_expected_graphs(toy_dataset) -> None:
     scaler_path = processed_dir / "scaler.pkl"
 
     assert dataset.split_mode == "stratified"
-    assert processed_dir.name == "ToyNF"
+    assert processed_dir.name == "ToyNF_data_benign_seed_7"
     assert dataset.train_graph.edge_labels.numel() == 8
     assert dataset.val_graph.edge_labels.numel() == 2
     assert dataset.test_graph.edge_labels.numel() == 2
@@ -202,6 +204,10 @@ def test_v3_preprocessing_excludes_timestamp_features_and_sorts_flows(
         curr < prev
         for prev, curr in zip(raw_timestamps, raw_timestamps[1:], strict=False)
     )
+    assert hasattr(dataset.train_graph, "edge_timestamps")
+    assert torch.all(torch.diff(dataset.train_graph.edge_timestamps) >= 0)
+    assert torch.all(torch.diff(dataset.val_graph.edge_timestamps) >= 0)
+    assert torch.all(torch.diff(dataset.test_graph.edge_timestamps) >= 0)
     assert torch.isfinite(dataset.train_graph.edge_attr).all()
     assert torch.all(torch.diff(first_feature) >= -1e-6)
 
@@ -232,7 +238,7 @@ def test_temporal_split_uses_chronological_80_10_10(
         root_name="toy_graphids_temporal",
     )["dataset"]
 
-    assert Path(dataset.processed_dir).name == "ToyNF-v3_temporal"
+    assert Path(dataset.processed_dir).name == "ToyNF-v3_data_mixed_seed_7_temporal"
     assert dataset.train_graph.edge_labels.numel() == 16
     assert dataset.val_graph.edge_labels.numel() == 2
     assert dataset.test_graph.edge_labels.numel() == 2
@@ -254,9 +260,8 @@ def test_temporal_shift_aware_pre_shift_uses_curated_day_split(
         root_name="toy_graphids_shift_aware",
     )["dataset"]
 
-    assert (
-        Path(dataset.processed_dir).name
-        == "NF-CSE-CIC-IDS2018-v3_temporal_shift_aware_pre_shift"
+    assert Path(dataset.processed_dir).name == (
+        "NF-CSE-CIC-IDS2018-v3_data_mixed_seed_7_temporal_shift_aware_pre_shift"
     )
     assert dataset.train_graph.edge_labels.numel() == 6
     assert dataset.val_graph.edge_labels.numel() == 4
@@ -276,7 +281,7 @@ def test_fraction_sampling_creates_fraction_specific_cache_and_balanced_splits(
     )
     dataset = bundle["dataset"]
 
-    assert Path(dataset.processed_dir).name == "ToyNF_0_8"
+    assert Path(dataset.processed_dir).name == "ToyNF_frac_0_8_data_mixed_seed_7"
     assert dataset.train_graph.edge_labels.numel() == 12
     assert dataset.val_graph.edge_labels.numel() == 2
     assert dataset.test_graph.edge_labels.numel() == 2
@@ -285,7 +290,7 @@ def test_fraction_sampling_creates_fraction_specific_cache_and_balanced_splits(
     assert int(dataset.test_graph.edge_labels.sum().item()) == 1
 
 
-def test_cached_dataset_warns_on_seed_mismatch_without_reprocessing(
+def test_seed_specific_cache_reprocesses_without_stale_reuse(
     dataset_builder,
     capsys,
 ) -> None:
@@ -303,22 +308,33 @@ def test_cached_dataset_warns_on_seed_mismatch_without_reprocessing(
     )
     captured = capsys.readouterr()
 
-    assert "Cached data was created with seed=7, but current seed=11" in captured.out
-    assert (
-        "Run with --reload_dataset to recreate data with the new seed" in captured.out
+    assert "Processing dataset ToyNF..." in captured.out
+    assert Path(reloaded.processed_dir).name == "ToyNF_data_benign_seed_11"
+    assert reloaded.processed_dir != dataset.processed_dir
+
+
+def test_temporal_cache_rebuilds_graphs_without_timestamps(dataset_builder) -> None:
+    original = dataset_builder(
+        dataset_name="NF-CSE-CIC-IDS2018-v3",
+        csv_writer=_write_cse_shift_v3_netflow_csv,
+        split_mode="temporal_shift_aware",
+        root_name="toy_graphids_temporal_cache",
+    )["dataset"]
+    legacy_graph = original.train_graph.clone()
+    del legacy_graph.edge_timestamps
+    torch.save([legacy_graph], Path(original.processed_dir) / "train.pt")
+    rebuilt = NetFlowDataset(
+        name=original.name,
+        data_dir=original.data_dir,
+        seed=original.seed,
+        split_mode=original.split_mode,
     )
-    assert "Processing dataset ToyNF..." not in captured.out
-    assert torch.equal(reloaded.train_graph.edge_index, dataset.train_graph.edge_index)
-    assert torch.equal(reloaded.val_graph.edge_index, dataset.val_graph.edge_index)
-    assert torch.equal(reloaded.test_graph.edge_index, dataset.test_graph.edge_index)
-    assert torch.equal(reloaded.train_graph.edge_attr, dataset.train_graph.edge_attr)
-    assert torch.equal(reloaded.val_graph.edge_attr, dataset.val_graph.edge_attr)
-    assert torch.equal(reloaded.test_graph.edge_attr, dataset.test_graph.edge_attr)
     assert torch.equal(
-        reloaded.train_graph.edge_labels, dataset.train_graph.edge_labels
+        rebuilt.train_graph.edge_timestamps, original.train_graph.edge_timestamps
     )
-    assert torch.equal(reloaded.val_graph.edge_labels, dataset.val_graph.edge_labels)
-    assert torch.equal(reloaded.test_graph.edge_labels, dataset.test_graph.edge_labels)
+    assert rebuilt.train_graph.edge_attr is not None
+    assert original.train_graph.edge_attr is not None
+    assert torch.equal(rebuilt.train_graph.edge_attr, original.train_graph.edge_attr)
 
 
 def test_corrupted_scaler_is_rebuilt_when_reprocessing(
@@ -372,3 +388,31 @@ def test_preprocessing_replaces_non_finite_values_before_scaling(
     assert float(dataset.val_graph.edge_attr.max().item()) <= 10.0
     assert float(dataset.test_graph.edge_attr.min().item()) >= -10.0
     assert float(dataset.test_graph.edge_attr.max().item()) <= 10.0
+
+
+def test_post_shift_uses_reference_scaler_and_clips_outliers(
+    dataset_builder,
+) -> None:
+    reference = dataset_builder(
+        dataset_name="NF-CSE-CIC-IDS2018-v3",
+        csv_writer=_write_cse_shift_v3_netflow_csv,
+        split_mode="temporal_shift_aware",
+        distribution_segment="pre_shift",
+        root_name="toy_graphids_reference_scaler",
+    )["dataset"]
+    options = {
+        "name": reference.name,
+        "data_dir": reference.data_dir,
+        "data_type": "mixed",
+        "seed": reference.seed,
+        "split_mode": "temporal_shift_aware",
+        "distribution_segment": "post_shift",
+    }
+    locally_scaled = NetFlowDataset(**options)
+    target = NetFlowDataset(**options, reference_scaler_path=reference.scaler_path)
+
+    assert target.processed_dir != locally_scaled.processed_dir
+    assert target.train_graph.edge_attr is not None
+    # The scaler was fitted on [17576, 17579]; the first two values are 17620 and 17591
+    expected = torch.tensor([[10.0, 0.0], [5.0, 1.0]])
+    torch.testing.assert_close(target.train_graph.edge_attr[:2], expected)

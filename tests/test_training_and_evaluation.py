@@ -193,13 +193,20 @@ def test_train_saves_checkpoint_on_tied_best_pr_auc(
 
     original_save_checkpoint = model.save_checkpoint
 
-    def recording_save_checkpoint(path, optimizer=None, epoch=0, threshold=None):
+    def recording_save_checkpoint(
+        path,
+        optimizer=None,
+        epoch=0,
+        threshold=None,
+        metadata=None,
+    ):
         save_epochs.append(int(epoch))
         original_save_checkpoint(
             path,
             optimizer=optimizer,
             epoch=epoch,
             threshold=threshold,
+            metadata=metadata,
         )
 
     monkeypatch.setattr(trainers_mod, "validate", fake_validate)
@@ -228,6 +235,31 @@ def test_train_saves_checkpoint_on_tied_best_pr_auc(
 
     assert save_epochs == [1, 2]
     assert len(run.logged_metrics) == 3
+
+
+def test_checkpoint_metadata_is_validated_for_strict_protocol_loads(
+    toy_dataset,
+    tmp_path,
+) -> None:
+    dataset = toy_dataset["dataset"]
+    model = _make_model(dataset)
+    checkpoint = tmp_path / "metadata.ckpt"
+    metadata = {"dataset": "ToyNF", "segment": "pre_shift", "seed": 7}
+    model.save_checkpoint(checkpoint, epoch=1, threshold=0.5, metadata=metadata)
+
+    _, threshold = model.load_checkpoint(checkpoint, expected_metadata=metadata)
+
+    assert threshold == 0.5
+    with pytest.raises(ValueError, match="does not match"):
+        model.load_checkpoint(
+            checkpoint,
+            expected_metadata={**metadata, "segment": "post_shift"},
+        )
+
+    bare_checkpoint = tmp_path / "bare.ckpt"
+    model.save_checkpoint(bare_checkpoint, epoch=1, threshold=0.5)
+    with pytest.raises(ValueError, match="does not contain training metadata"):
+        model.load_checkpoint(bare_checkpoint, expected_metadata=metadata)
 
 
 def test_train_early_stops_after_patience_non_improvements(

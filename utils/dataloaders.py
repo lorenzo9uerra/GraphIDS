@@ -1,6 +1,7 @@
 import os
 import pickle
 import shutil
+from hashlib import sha1
 
 import numpy as np
 import pandas as pd
@@ -19,6 +20,15 @@ from utils.shift_segments import (
     get_shift_aware_day_split,
     resolve_segment,
 )
+
+
+def _file_sha1(path):
+    digest = sha1(usedforsecurity=False)
+    with open(path, "rb") as handle:
+        for chunk in iter(lambda: handle.read(64 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
 
 torch.serialization.add_safe_globals(
     [
@@ -72,6 +82,7 @@ class NetFlowDataset:
         seed=42,
         split_mode="stratified",
         distribution_segment="pre_shift",
+        reference_scaler_path=None,
     ):
         self.name = name
         self.data_dir = data_dir
@@ -80,6 +91,20 @@ class NetFlowDataset:
         self.seed = seed
         self.split_mode = split_mode
         self.distribution_segment = distribution_segment
+        self.reference_scaler_path = (
+            os.path.abspath(reference_scaler_path)
+            if reference_scaler_path is not None
+            else None
+        )
+        if self.reference_scaler_path is not None:
+            if not os.path.isfile(self.reference_scaler_path):
+                raise FileNotFoundError(
+                    "reference_scaler_path does not exist: "
+                    f"{self.reference_scaler_path}"
+                )
+            self.reference_scaler_id = _file_sha1(self.reference_scaler_path)[:10]
+        else:
+            self.reference_scaler_id = None
 
         if self.split_mode not in self.VALID_SPLIT_MODES:
             allowed = ", ".join(sorted(self.VALID_SPLIT_MODES))
@@ -107,66 +132,50 @@ class NetFlowDataset:
             )
             shutil.rmtree(self.processed_dir)
 
-        # Check if we need to process
-        if self._needs_processing():
-            # Check for seed mismatch before processing
-            seed_file = os.path.join(self.processed_dir, ".seed")
-            if os.path.exists(seed_file):
-                with open(seed_file) as f:
-                    cached_seed = int(f.read().strip())
-                if cached_seed != self.seed:
-                    print(
-                        f"Warning: Cached data was created with seed={cached_seed}, but current seed={self.seed}"
-                    )
-                    print(
-                        "Run with --reload_dataset to recreate data with the new seed"
-                    )
-
+        paths = [
+            os.path.join(self.processed_dir, f"{split}.pt")
+            for split in ("train", "val", "test")
+        ]
+        graphs = self._load_cached_graphs(paths)
+        if graphs is None:
             self._process()
-        else:
-            # Check for seed mismatch when loading existing cache
-            seed_file = os.path.join(self.processed_dir, ".seed")
-            if os.path.exists(seed_file):
-                with open(seed_file) as f:
-                    cached_seed = int(f.read().strip())
-                if cached_seed != self.seed:
-                    print(
-                        f"Warning: Cached data was created with seed={cached_seed}, but current seed={self.seed}"
-                    )
-                    print(
-                        "Run with --reload_dataset to recreate data with the new seed"
-                    )
-
-        # Load the processed data
-        self.train_graph = torch.load(os.path.join(self.processed_dir, "train.pt"))[0]
-        self.val_graph = torch.load(os.path.join(self.processed_dir, "val.pt"))[0]
-        self.test_graph = torch.load(os.path.join(self.processed_dir, "test.pt"))[0]
+            graphs = [torch.load(path)[0] for path in paths]
+        self.train_graph, self.val_graph, self.test_graph = graphs
 
     def _cache_name(self):
+        parts = [self.name]
         if self.fraction is not None:
             assert 0 < self.fraction < 1
             fraction_str = str(self.fraction).replace(".", "_")
-            cache_name = f"{self.name}_{fraction_str}"
-        else:
-            cache_name = self.name
+            parts.append(f"frac_{fraction_str}")
+
+        parts.append(f"data_{self.data_type}")
+        parts.append(f"seed_{self.seed}")
+        if self.reference_scaler_id is not None:
+            parts.append(f"refscaler_{self.reference_scaler_id}")
 
         if self.split_mode == "stratified":
-            return cache_name
+            return "_".join(parts)
+        parts.append(self.split_mode)
         if self.split_mode == "temporal_shift_aware":
-            return f"{cache_name}_{self.split_mode}_{self.distribution_segment}"
-        return f"{cache_name}_{self.split_mode}"
+            parts.append(self.distribution_segment)
+        return "_".join(parts)
 
-    def _needs_processing(self):
-        """Check if processing is needed"""
-        if not os.path.exists(self.processed_dir):
-            return True
+    def _load_cached_graphs(self, paths: list[str]) -> list[Data] | None:
+        """Load a complete cache, rebuilding legacy temporal graphs without timestamps."""
+        if not all(os.path.isfile(path) for path in paths):
+            return None
 
-        required_files = ["train.pt", "val.pt", "test.pt"]
-        for filename in required_files:
-            if not os.path.exists(os.path.join(self.processed_dir, filename)):
-                return True
-
-        return False
+        temporal = self.split_mode in {"temporal", "temporal_shift_aware"}
+        try:
+            graphs = [torch.load(path)[0] for path in paths]
+        except Exception:
+            if temporal:
+                return None
+            raise
+        if temporal and not all(hasattr(graph, "edge_timestamps") for graph in graphs):
+            return None
+        return graphs
 
     def _ensure_timestamped(self, df):
         if self.TIMESTAMP_COL not in df.columns:
@@ -309,7 +318,10 @@ class NetFlowDataset:
         self._validate_splits({"train": df_train, "val": df_val, "test": df_test})
 
         scaler = None
-        if os.path.exists(self.scaler_path):
+        if self.reference_scaler_path is not None:
+            with open(self.reference_scaler_path, "rb") as f:
+                scaler = pickle.load(f)
+        elif os.path.exists(self.scaler_path):
             try:
                 with open(self.scaler_path, "rb") as f:
                     scaler = pickle.load(f)
@@ -323,6 +335,8 @@ class NetFlowDataset:
                 pickle.dump(scaler, f)
 
         df_train[edge_features] = scaler.transform(df_train[edge_features])
+        if self.reference_scaler_path is not None:
+            df_train[edge_features] = np.clip(df_train[edge_features], -10, 10)
         df_val[edge_features] = np.clip(
             scaler.transform(df_val[edge_features]), -10, 10
         )
@@ -361,6 +375,11 @@ class NetFlowDataset:
                 edge_labels=edge_labels,
                 num_nodes=num_nodes,
             )
+            if self.TIMESTAMP_COL in df_split.columns:
+                data.edge_timestamps = torch.tensor(
+                    df_split[self.TIMESTAMP_COL].values,
+                    dtype=torch.long,
+                )
 
             # Save as list for compatibility
             torch.save([data], os.path.join(self.processed_dir, f"{split_name}.pt"))
@@ -378,11 +397,15 @@ class NetFlowDataset:
 
     @property
     def num_node_features(self):
-        return self.train_graph.x.shape[1]
+        features = self.train_graph.x
+        assert features is not None
+        return features.shape[1]
 
     @property
     def num_edge_features(self):
-        return self.train_graph.edge_attr.shape[1]
+        features = self.train_graph.edge_attr
+        assert features is not None
+        return features.shape[1]
 
     @property
     def num_nodes(self):

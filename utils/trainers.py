@@ -23,6 +23,7 @@ def train(
     patience,
     checkpoint,
     device="cuda",
+    checkpoint_metadata=None,
 ):
     best_pr_auc = -float("inf")
     cnt_wait = 0
@@ -84,6 +85,7 @@ def train(
                 optimizer=optimizer,
                 epoch=epoch,
                 threshold=threshold,
+                metadata=checkpoint_metadata,
             )
 
         # Stop training if the validation PR-AUC does not improve for a number of epochs

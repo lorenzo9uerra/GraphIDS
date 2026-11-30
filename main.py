@@ -1,3 +1,4 @@
+import json
 import os
 import random
 import warnings
@@ -11,6 +12,12 @@ from torch_geometric.loader import LinkNeighborLoader
 from models.graphids import GraphIDS
 from utils.dataloaders import NetFlowDataset
 from utils.parser import Parser
+from utils.shift_runtime import (
+    SHIFT_CONFIG_PREFIXES,
+    build_checkpoint_metadata,
+    run_shift_experiment,
+    validate_shift_config,
+)
 from utils.trainers import test, train
 
 # Suppress this warning: even if in prototype stage, it works correctly for our use case
@@ -52,7 +59,9 @@ RUNTIME_CONFIG_KEYS = (
     "reload_dataset",
     "test",
     "save_curve",
+    "metrics_output",
     "seed",
+    "dataset_seed",
     "wandb",
 )
 BACKWARD_COMPATIBLE_DEFAULT_KEYS = (
@@ -77,8 +86,9 @@ def build_wandb_config(args):
 
 
 def apply_cli_config(run_config, args):
-    for key in RUNTIME_CONFIG_KEYS:
-        run_config[key] = getattr(args, key)
+    for key, value in vars(args).items():
+        if key in RUNTIME_CONFIG_KEYS or key.startswith(SHIFT_CONFIG_PREFIXES):
+            run_config[key] = value
 
     for key in BACKWARD_COMPATIBLE_DEFAULT_KEYS:
         if key not in run_config:
@@ -108,20 +118,35 @@ def resolve_checkpoint_path(config, run_name):
     return default_checkpoint_path(config, run_name)
 
 
+def write_json(path, payload):
+    output_path = os.path.abspath(path)
+    output_dir = os.path.dirname(output_path)
+    if output_dir:
+        os.makedirs(output_dir, exist_ok=True)
+    with open(output_path, "w") as handle:
+        json.dump(payload, handle, indent=2, sort_keys=True)
+
+
 def main(run):
     config = run.config
 
     set_seed(config.seed)
+    validate_shift_config(config)
+    checkpoint = resolve_checkpoint_path(config, run.name)
+    if config.enable_shift_protocol and config.test and not os.path.isfile(checkpoint):
+        raise FileNotFoundError(f"Shift evaluation requires a checkpoint: {checkpoint}")
+
     split_mode = config.split_mode
     distribution_segment = config.distribution_segment
 
+    dataset_seed = config.seed if config.dataset_seed is None else config.dataset_seed
     dataset = NetFlowDataset(
         name=config.dataset,
         data_dir=config.data_dir,
         force_reload=config.reload_dataset,
         fraction=config.fraction,
         data_type=config.data_type,
-        seed=config.seed,
+        seed=dataset_seed,
         split_mode=split_mode,
         distribution_segment=distribution_segment,
     )
@@ -159,10 +184,15 @@ def main(run):
         ],
         lr=config.learning_rate,
     )
-    checkpoint = resolve_checkpoint_path(config, run.name)
+    metadata = build_checkpoint_metadata(config, dataset)
+    expected_metadata = metadata if config.enable_shift_protocol else None
     if os.path.exists(checkpoint):
         print("Loading model from checkpoint")
-        start_epoch, threshold = model.load_checkpoint(checkpoint, optimizer)
+        start_epoch, threshold = model.load_checkpoint(
+            checkpoint,
+            optimizer,
+            expected_metadata=expected_metadata,
+        )
         run.config.epoch = start_epoch
     else:
         checkpoint_dir = os.path.dirname(checkpoint)
@@ -244,6 +274,7 @@ def main(run):
             config.patience,
             checkpoint,
             device=device,
+            checkpoint_metadata=metadata,
         )
 
     print("Evaluating on test set...")
@@ -297,6 +328,36 @@ def main(run):
             ),
         }
     )
+    metrics_payload = {
+        "dataset": config.dataset,
+        "data_type": config.data_type,
+        "split_mode": config.split_mode,
+        "distribution_segment": config.distribution_segment,
+        "seed": int(config.seed),
+        "dataset_seed": int(dataset_seed),
+        "checkpoint": checkpoint,
+        "test_macro_f1": float(test_f1),
+        "test_pr_auc": float(test_pr_auc),
+        "test_threshold": None if threshold is None else float(threshold),
+        "test_prediction_time": float(prediction_time),
+        "peak_gpu_memory_mb": float(peak_memory_mb),
+        "num_test_samples": int(test_labels.numel()),
+        "test_attack_rate": float(test_labels.float().mean().item()),
+    }
+
+    if config.enable_shift_protocol:
+        metrics_payload.update(
+            run_shift_experiment(
+                model=model,
+                dataset=dataset,
+                config=config,
+                checkpoint_threshold=threshold,
+                device=device,
+                run=run,
+            )
+        )
+    if config.metrics_output is not None:
+        write_json(config.metrics_output, metrics_payload)
     run.finish()
 
 

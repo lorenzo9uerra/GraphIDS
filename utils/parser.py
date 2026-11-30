@@ -29,6 +29,15 @@ class Parser(argparse.ArgumentParser):
             help="Seed for reproducibility",
         )
         self.add_argument(
+            "--dataset_seed",
+            type=int,
+            default=None,
+            help=(
+                "Optional seed used only for dataset subsampling and caches; "
+                "defaults to --seed"
+            ),
+        )
+        self.add_argument(
             "--dataset",
             type=str,
             default="NF-UNSW-NB15-v3",
@@ -198,8 +207,152 @@ class Parser(argparse.ArgumentParser):
             help="If true, compute and store the precision-recall curve",
         )
         self.add_argument(
+            "--metrics_output",
+            type=str,
+            default=None,
+            help="Optional path for a JSON summary of final test metrics",
+        )
+        self.add_argument(
             "--window_size",
             type=int,
             default=512,
             help="Window size for the anomaly detection algorithm",
+        )
+        self.add_argument(
+            "--enable_shift_protocol",
+            action="store_true",
+            help="Run the distribution-shift study after baseline testing",
+        )
+        self.add_argument(
+            "--shift_condition",
+            choices=["static", "known_boundary", "cusum"],
+            default="static",
+            help="Keep the model static or adapt after the known boundary or a CUSUM alert",
+        )
+        self.add_argument(
+            "--shift_output_dir",
+            type=str,
+            default="outputs/cusum_shift_all_trusted",
+            help="Directory where CUSUM shift-protocol artifacts are written",
+        )
+        self.add_argument(
+            "--shift_num_workers",
+            type=int,
+            default=0,
+            help="Worker processes used by shift-protocol graph loaders",
+        )
+        self.add_argument(
+            "--shift_adaptation_min_samples",
+            type=int,
+            default=4096,
+            help="Minimum trusted samples required before adaptation is attempted",
+        )
+        self.add_argument(
+            "--shift_adaptation_max_samples",
+            type=int,
+            default=100000,
+            help=(
+                "Deterministic cap on the shared update and calibration pool; zero keeps "
+                "the full selected pool"
+            ),
+        )
+        self.add_argument(
+            "--shift_adaptation_max_steps",
+            type=int,
+            default=20,
+            help="Exact optimizer-step budget for fixed-budget adaptation",
+        )
+        self.add_argument(
+            "--shift_adaptation_learning_rate",
+            type=float,
+            default=3e-5,
+            help="Learning rate for trusted encoder fine-tuning",
+        )
+        self.add_argument(
+            "--shift_adaptation_weight_decay",
+            type=float,
+            default=0.0,
+            help=("Encoder weight decay used for post-shift fine-tuning"),
+        )
+        self.add_argument(
+            "--shift_adaptation_grad_clip",
+            type=float,
+            default=1.0,
+            help="Gradient clipping norm for trusted post-shift fine-tuning",
+        )
+        self.add_argument(
+            "--monitor_window_size",
+            type=int,
+            default=128,
+            help="Number of chronological anomaly scores per CUSUM window",
+        )
+        self.add_argument(
+            "--monitor_score_gate_quantile",
+            type=float,
+            default=0.995,
+            help="Reference score quantile used as the likely-benign gate",
+        )
+        self.add_argument(
+            "--monitor_statistic",
+            type=str,
+            default="q95",
+            choices=["mean", "q50", "q90", "q95"],
+            help="Likely-benign window statistic used by the upper-sided CUSUM",
+        )
+        self.add_argument(
+            "--monitor_cusum_kappa",
+            type=float,
+            default=0.75,
+            help="Slack parameter subtracted at each upper-sided CUSUM step",
+        )
+        self.add_argument(
+            "--monitor_cusum_max_skipped_windows",
+            type=int,
+            default=0,
+            help=(
+                "Discarded windows tolerated before resetting CUSUM; "
+                "use -1 to preserve it indefinitely"
+            ),
+        )
+        self.add_argument(
+            "--monitor_event_false_alarm_rate",
+            type=float,
+            default=0.01,
+            help="Target probability of any false drift event over one horizon",
+        )
+        self.add_argument(
+            "--monitor_event_horizon_windows",
+            type=int,
+            default=0,
+            help="Calibration horizon in windows (0 uses the replay length)",
+        )
+        self.add_argument(
+            "--monitor_bootstrap_replicates",
+            type=int,
+            default=2000,
+            help="Moving-block bootstrap trajectories used for event calibration",
+        )
+        self.add_argument(
+            "--monitor_bootstrap_block_windows",
+            type=int,
+            default=512,
+            help="Consecutive validation windows retained in each bootstrap block",
+        )
+        self.add_argument(
+            "--monitor_bootstrap_seed",
+            type=int,
+            default=None,
+            help="Optional bootstrap seed (defaults to the model seed)",
+        )
+        self.add_argument(
+            "--monitor_min_likely_benign_fraction",
+            type=float,
+            default=0.80,
+            help="Minimum fraction of a window that must pass the benign gate",
+        )
+        self.add_argument(
+            "--monitor_max_anomaly_rate",
+            type=float,
+            default=0.0,
+            help="Maximum predicted anomaly rate allowed for a trusted window",
         )
