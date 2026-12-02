@@ -16,7 +16,7 @@ Flows with high reconstruction errors are flagged as potential intrusions. By jo
   <img src="figures/full_pipeline.png" alt="Graph representation learning process">
 </p>
 
-> **Note:** This implementation uses PyTorch Geometric (PyG) for improved maintainability and broader compatibility. For exact reproduction of the paper results and pretrained models, see the [DGL branch](https://github.com/lorenzo9uerra/GraphIDS/tree/dgl).
+> **Note:** This implementation uses PyTorch Geometric (PyG) for improved maintainability and broader compatibility. For the original implementation, pretrained models, and documented reruns, see the [DGL branch](https://github.com/lorenzo9uerra/GraphIDS/tree/dgl).
 
 ## Requirements
 
@@ -163,29 +163,29 @@ Our model achieves the following performance on the following datasets:
 
 ### [NF-UNSW-NB15-v3](https://rdm.uq.edu.au/files/abd2f5d8-e268-4ff0-84fb-f2f7b3ca3e8f)
 
-| Model name         |  Macro F1-score  |  Macro PR-AUC  |
+| Model name         |  Macro F1-score  |  PR-AUC        |
 | ------------------ | ---------------- | -------------- |
 | GraphIDS           |      99.61%      |      99.98%    |
 
 ### [NF-CSE-CIC-IDS2018-v3](https://rdm.uq.edu.au/files/4ac221b1-6bd6-42b1-bdf7-03f4fc7efb22)
 
-| Model name         |  Macro F1-score  |  Macro PR-AUC  |
+| Model name         |  Macro F1-score  |  PR-AUC        |
 | ------------------ | ---------------- | -------------- |
 | GraphIDS           |      94.47%      |      88.19%    |
 
 ### [NF-UNSW-NB15-v2](https://rdm.uq.edu.au/files/8c6e2a00-ef9c-11ed-827d-e762de186848)
 
-| Model name         |  Macro F1-score  |  Macro PR-AUC  |
+| Model name         |  Macro F1-score  |  PR-AUC        |
 | ------------------ | ---------------- | -------------- |
 | GraphIDS           |      92.64%      |      81.16%    |
 
 ### [NF-CSE-CIC-IDS2018-v2](https://rdm.uq.edu.au/files/ce5161d0-ef9c-11ed-827d-e762de186848)
 
-| Model name         |  Macro F1-score  |  Macro PR-AUC  |
+| Model name         |  Macro F1-score  |  PR-AUC        |
 | ------------------ | ---------------- | -------------- |
 | GraphIDS           |      94.31%      |      92.01%    |
 
-The results are averaged over multiple seeds; PR-AUC values are computed with scikit-learn's `average_precision_score`.
+These are the results reported in the paper, obtained with the [DGL branch](https://github.com/lorenzo9uerra/GraphIDS/tree/dgl) and averaged over multiple seeds; PR-AUC values are computed with scikit-learn's `average_precision_score`. Documented reruns are available in the [DGL branch README](https://github.com/lorenzo9uerra/GraphIDS/tree/dgl#reproducing-the-results). Results from this PyG implementation may differ.
 
 ## Citation
 
