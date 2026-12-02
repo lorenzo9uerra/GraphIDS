@@ -10,7 +10,7 @@ GraphIDS is a self-supervised intrusion detection system that learns graph repre
 - **E-GraphSAGE**: An inductive GNN that embeds each flow with its local topological context
 - **Transformer Autoencoder with Attention Masking**: Reconstructs flow embeddings while learning global co-occurrence patterns
 
-Flows with high reconstruction errors are flagged as potential intrusions. By jointly training both components end-to-end, the model achieves state-of-the-art performance on NetFlow benchmarks (up to 99.98% PR-AUC and 99.61% macro F1-score).
+Flows with high reconstruction errors are flagged as potential intrusions. By jointly training both components end-to-end, the model achieves strong performance on NetFlow benchmarks (up to 99.98% PR-AUC and 99.61% macro F1-score).
 
 <p align="center">
   <img src="figures/full_pipeline.png" alt="Graph representation learning process">
@@ -57,6 +57,17 @@ To train GraphIDS, run this command:
 ```bash
 python3 main.py --data_dir <data_dir> --config configs/<dataset_name>.yaml
 ```
+
+The seed controls dataset subsampling (when enabled), the train/validation/test
+split, and model initialization. Use `--reload_dataset` to regenerate the split
+when reusing a data directory. This also replaces the scaler in the working
+directory, so use a separate working directory to preserve the bundled scaler.
+For concurrent runs, use separate data directories as well.
+
+```bash
+python3 /path/to/GraphIDS/main.py --data_dir data/ --config /path/to/GraphIDS/configs/<dataset_name>.yaml --seed <seed> --reload_dataset
+```
+
 `<data_dir>` should point to the directory containing all the datasets. The code expects the directory structure found in the zip files (i.e., each CSV file should be located at `<data_dir>/<dataset_name>/<dataset_name>.csv`). For example, for the following directory structure:
 ```
 data/
@@ -104,29 +115,51 @@ Our model achieves the following performance on the following datasets:
 
 ### [NF-UNSW-NB15-v3](https://rdm.uq.edu.au/files/abd2f5d8-e268-4ff0-84fb-f2f7b3ca3e8f)
 
-| Model name         |  Macro F1-score  |  Macro PR-AUC  |
+| Model name         |  Macro F1-score  |  PR-AUC        |
 | ------------------ | ---------------- | -------------- |
 | GraphIDS           |      99.61%      |      99.98%    |
 
 ### [NF-CSE-CIC-IDS2018-v3](https://rdm.uq.edu.au/files/4ac221b1-6bd6-42b1-bdf7-03f4fc7efb22)
 
-| Model name         |  Macro F1-score  |  Macro PR-AUC  |
+| Model name         |  Macro F1-score  |  PR-AUC        |
 | ------------------ | ---------------- | -------------- |
 | GraphIDS           |      94.47%      |      88.19%    |
 
 ### [NF-UNSW-NB15-v2](https://rdm.uq.edu.au/files/8c6e2a00-ef9c-11ed-827d-e762de186848)
 
-| Model name         |  Macro F1-score  |  Macro PR-AUC  |
+| Model name         |  Macro F1-score  |  PR-AUC        |
 | ------------------ | ---------------- | -------------- |
 | GraphIDS           |      92.64%      |      81.16%    |
 
 ### [NF-CSE-CIC-IDS2018-v2](https://rdm.uq.edu.au/files/ce5161d0-ef9c-11ed-827d-e762de186848)
 
-| Model name         |  Macro F1-score  |  Macro PR-AUC  |
+| Model name         |  Macro F1-score  |  PR-AUC        |
 | ------------------ | ---------------- | -------------- |
 | GraphIDS           |      94.31%      |      92.01%    |
 
-The results are averaged over multiple seeds. 
+The results above are those reported in the paper, averaged over multiple seeds.
+PR-AUC denotes attack-class average precision (AP), computed with scikit-learn's
+`average_precision_score`.
+
+### Reproducing the results
+
+We could not recover the exact seed list used for the paper's averages, so we
+reran each dataset with five fixed seeds: 24, 42, 123, 456, and 789. Runs used
+the released configurations at commit `bd87466`, each with its own graph cache
+and a scaler fitted on its own training split. The table reports means and
+sample standard deviations across the five seeds.
+
+| Dataset | Macro F1-score | PR-AUC (AP) |
+| ------- | -------------- | ----------- |
+| [NF-UNSW-NB15-v3](https://rdm.uq.edu.au/files/abd2f5d8-e268-4ff0-84fb-f2f7b3ca3e8f) | 99.98 &plusmn; 0.01% | 99.93 &plusmn; 0.13% |
+| [NF-CSE-CIC-IDS2018-v3](https://rdm.uq.edu.au/files/4ac221b1-6bd6-42b1-bdf7-03f4fc7efb22) | 93.85 &plusmn; 2.92% | 83.91 &plusmn; 6.63% |
+| [NF-UNSW-NB15-v2](https://rdm.uq.edu.au/files/8c6e2a00-ef9c-11ed-827d-e762de186848) | 92.18 &plusmn; 1.78% | 79.99 &plusmn; 4.48% |
+| [NF-CSE-CIC-IDS2018-v2](https://rdm.uq.edu.au/files/ce5161d0-ef9c-11ed-827d-e762de186848) | 95.11 &plusmn; 0.87% | 92.74 &plusmn; 3.32% |
+
+Per-seed results: [`results/reruns_2026-12.csv`](results/reruns_2026-12.csv).
+The reruns used V100S and L40S GPUs; the paper results were obtained on an A100.
+Results on NF-CSE-CIC-IDS2018-v3 vary noticeably across seeds, so we recommend
+averaging over several seeds rather than comparing single runs.
 
 ## Citation
 If you find this work useful, please consider citing our paper:
